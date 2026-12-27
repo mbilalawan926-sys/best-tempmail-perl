@@ -120,6 +120,22 @@ subtest 'timeout is honoured across several long polls' => sub {
     cmp_ok MockAPI::waited(), '>', 1;
 };
 
+subtest 'a short 429 during a wait pauses and keeps waiting; a long one dies' => sub {
+    MockAPI::reset(['GET', '/wait', MockAPI::json(429, { error => 'Too many concurrent wait requests.' }, 'Retry-After' => '1'),
+                                    MockAPI::json(200, { message => \%SUMMARY })],
+                   ['GET', '/messages', listing()]);
+    my $t = time;
+    is $c->wait_for_message($ADDR, timeout => 10)->{id}, 'm1';
+    cmp_ok time - $t, '>=', 0.9;
+    is MockAPI::waited(), 2;
+    MockAPI::reset(['GET', '/wait', MockAPI::json(429, { error => 'Daily limit reached.' }, 'Retry-After' => '3600')],
+                   ['GET', '/messages', listing()]);
+    $t = time;
+    my $e = err { $c->wait_for_message($ADDR, timeout => 10) };
+    ok $e->is_rate_limited;
+    cmp_ok time - $t, '<', 2;
+};
+
 subtest 'wait_for_code dies when no code could be extracted' => sub {
     MockAPI::reset(['GET', '/otp', MockAPI::json(200, { message_id => 'm1', code => undef, confidence => 'none' })], ['GET', '/messages', listing(\%SUMMARY)]);
     my $e = err { $c->wait_for_code($ADDR, timeout => 2) };

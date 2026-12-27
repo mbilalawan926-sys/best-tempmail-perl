@@ -20,6 +20,8 @@ my %BOOL    = map { $_ => 1 } qw(has_attachments has_code has_link);
 
 use constant MAX_SERVER_WAIT => 50;
 use constant POLL_INTERVAL   => 2;
+use constant DEFAULT_BACKOFF => 5;    # seconds, when a 429 gives no Retry-After
+use constant MAX_BACKOFF     => 30;   # a longer Retry-After is a real limit: die
 
 # --------------------------------------------------------------- errors
 
@@ -245,19 +247,34 @@ sub wait_for_message {
     my $start = Time::HiRes::time();
     my $deadline = $start + $timeout;
 
-    my $first = $self->_request('GET', "$path/messages", $q)->{messages} || [];
-    return $first->[0] if @$first;
+    # A short 429 inside a wait (for example too many waits open on one key)
+    # means "try again in a moment", not "give up". Longer limits still die.
+    my $call = sub {
+        my @args = @_;
+        my $r = eval { $self->_request(@args) };
+        return $r unless $@;
+        my $e = $@;
+        die $e unless ref $e && $e->isa('WebService::BestTempmail::Error::API') && $e->status == 429
+            && ($e->retry_after // DEFAULT_BACKOFF) <= MAX_BACKOFF;
+        my $pause = $e->retry_after // DEFAULT_BACKOFF;
+        my $left = $deadline - Time::HiRes::time();
+        Time::HiRes::sleep($left < $pause ? $left : $pause) if $left > 0;
+        return undef;
+    };
+
+    my $first = $call->('GET', "$path/messages", $q);
+    return $first->{messages}[0] if $first && @{ $first->{messages} || [] };
 
     while ((my $left = $deadline - Time::HiRes::time()) > 0) {
         if ($filtered) {
             Time::HiRes::sleep($left < POLL_INTERVAL ? $left : POLL_INTERVAL);
-            my $m = $self->_request('GET', "$path/messages", $q)->{messages} || [];
-            return $m->[0] if @$m;
+            my $m = $call->('GET', "$path/messages", $q) or next;
+            return $m->{messages}[0] if @{ $m->{messages} || [] };
         } else {
             my $secs = POSIX::ceil($left);
             $secs = MAX_SERVER_WAIT if $secs > MAX_SERVER_WAIT;
             $secs = 1 if $secs < 1;
-            my $w = $self->_request('GET', "$path/wait", [['timeout', $secs]]);
+            my $w = $call->('GET', "$path/wait", [['timeout', $secs]]) or next;
             return $w->{message} if !$w->{timed_out} && $w->{message};
         }
     }

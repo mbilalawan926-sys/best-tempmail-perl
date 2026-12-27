@@ -1,0 +1,10 @@
+Changes
+LICENSE
+MANIFEST
+Makefile.PL
+README.md
+examples/live_check.pl
+lib/WebService/BestTempmail.pm
+t/client.t
+t/lib/MockAPI.pm
+t/mock_server.py

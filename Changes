@@ -1,0 +1,3 @@
+1.0.0  2026-12-27
+    - First release: inboxes, every server-side search filter, waits that see
+      already-arrived mail, code and link extraction, attachments, webhooks.
